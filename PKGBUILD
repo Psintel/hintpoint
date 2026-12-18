@@ -8,7 +8,7 @@ license=('GPL-3.0-only')
 depends=('gcc-libs' 'libxkbcommon')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Psintel/hintpoint/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('fe6b4f9c553267b078db22c702e81c278fdd617b63361e62c6cb5931db54a6a1')
 
 # Local checkouts have no tarball to verify; release uploads should fill the
 # checksum with `updpkgsums`.
@@ -27,8 +27,8 @@ check() {
 package() {
     cd "$srcdir/$pkgname-$pkgver"
     export CARGO_TARGET_DIR="$srcdir/target"
-    install -Dm755 target/release/hintpoint "$pkgdir/usr/bin/hintpoint"
-    install -Dm755 target/release/hintpoint-active-window "$pkgdir/usr/bin/hintpoint-active-window"
+    install -Dm755 "$srcdir/target/release/hintpoint" "$pkgdir/usr/bin/hintpoint"
+    install -Dm755 "$srcdir/target/release/hintpoint-active-window" "$pkgdir/usr/bin/hintpoint-active-window"
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
