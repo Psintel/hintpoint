@@ -276,6 +276,10 @@ pub struct Session {
     drag: bool,
     /// 0 before the press, 1 while the button is held and the second pass runs.
     drag_stage: u32,
+    /// Wait for a confirm key before the click mode clicks (`general.confirm_before_click`).
+    confirm_before_click: bool,
+    /// The click mode is armed: the crosshair is up, Enter clicks, Esc cancels.
+    pending_click: bool,
     /// Regions for floating mode, from stdin or the configuration.
     region_specs: Vec<RegionSpec>,
     /// What the overlays show for the current state.
@@ -353,6 +357,8 @@ impl Session {
             split,
             drag: false,
             drag_stage: 0,
+            confirm_before_click: cfg.general.confirm_before_click,
+            pending_click: false,
             region_specs: region_specs.to_vec(),
             scene: Scene::default(),
             dimmed_scene: Scene::dimmed(backdrop),
@@ -419,6 +425,13 @@ impl Session {
     fn mode_entered(&mut self) -> Outcome {
         match self.chain[self.mode_index] {
             Mode::Click => {
+                // The keyboard-only workflow: the selection is done, the crosshair is up, and
+                // a confirm key fires the click. Drag keeps its automatic two-pass behavior.
+                if !self.drag && self.confirm_before_click {
+                    self.pending_click = true;
+                    self.rebuild_scene();
+                    return Outcome::Redraw;
+                }
                 let button = self.click_button;
                 // The point belongs to the region selected in this pass; capture it before the
                 // drag restart winds the chain back to the whole scope.
@@ -552,6 +565,24 @@ impl Session {
         if self.finished() {
             // The chain has already delivered its selection; further keys are ignored.
             return Outcome::None;
+        }
+        if self.pending_click {
+            return match kb.special(evdev) {
+                Some(SpecialKey::Cancel) => Outcome::Exit {
+                    code: self.cancel_code,
+                },
+                Some(SpecialKey::Confirm) => {
+                    self.pending_click = false;
+                    Outcome::Warp {
+                        point: self.space.click_point(self.region),
+                        then: WarpThen::Click {
+                            button: self.click_button,
+                        },
+                    }
+                }
+                Some(SpecialKey::Backspace) => self.back_from_pending(),
+                _ => Outcome::None,
+            };
         }
         if let Some(special) = kb.special(evdev) {
             return match special {
@@ -710,6 +741,31 @@ impl Session {
 
     /// Backspace: erase the last typed character or undo the last cut; below that, step back to
     /// the previous mode in the chain.
+    /// Backspace while the click is armed: disarm and step back into the previous mode, the
+    /// selection restored exactly where that mode left it.
+    fn back_from_pending(&mut self) -> Outcome {
+        let Some(step) = self.steps.last() else {
+            return Outcome::None;
+        };
+        self.pending_click = false;
+        self.mode_index -= 1;
+        self.region = match step {
+            Step::Tile(step) => {
+                bounding_box(&filter_by_prefix(&step.tiles, &step.prefix)).unwrap_or(self.region)
+            }
+            Step::Floating(step) => {
+                bounding_box(&filter_by_prefix(&step.regions, &step.prefix)).unwrap_or(self.region)
+            }
+            Step::Recursive(step) => {
+                bounding_box(&filter_by_prefix(&step.tiles, &step.prefix)).unwrap_or(self.region)
+            }
+            Step::Bisect(step) => step.region,
+            Step::Split(step) => step.region,
+        };
+        self.rebuild_scene();
+        Outcome::Redraw
+    }
+
     fn back(&mut self) -> Outcome {
         match self.steps.last_mut() {
             Some(Step::Tile(step)) if !step.prefix.is_empty() => {
@@ -800,6 +856,21 @@ impl Session {
             backdrop: self.tile.backdrop,
             prims: Vec::new(),
         };
+        if self.pending_click {
+            // A crosshair at the point a confirm key will click.
+            let (px, py) = self.space.click_point(self.region);
+            let arm = 14.0;
+            scene.prims.push(Prim::Fill {
+                rect: Rect::new(px - arm, py - 1.0, arm * 2.0, 2.0),
+                color: self.bisect.marker,
+            });
+            scene.prims.push(Prim::Fill {
+                rect: Rect::new(px - 1.0, py - arm, 2.0, arm * 2.0),
+                color: self.bisect.marker,
+            });
+            self.scene = scene;
+            return;
+        }
         match self.steps.last() {
             Some(Step::Tile(step)) => {
                 let matched = filter_by_prefix(&step.tiles, &step.prefix);
@@ -1646,5 +1717,91 @@ mod tests {
         );
         assert_eq!(s.on_key(evdev::KEY_BACKSPACE, &kb), Outcome::Redraw);
         assert_eq!(tiles_shown(&s), 1, "back in the tile grid, 'a' still typed");
+    }
+
+    fn pending_session() -> Session {
+        // tile,click with the keyboard-only confirmation: a single tile match arms the
+        // crosshair instead of clicking.
+        let cfg = Config::from_toml(
+            "",
+            &[
+                ("general.modes", "tile,click"),
+                ("general.confirm_before_click", "true"),
+            ],
+        )
+        .unwrap();
+        let mut s = Session::new(&cfg, SelectionSpace::all(&layout()), &[]).unwrap();
+        s.start();
+        s
+    }
+
+    #[test]
+    fn confirm_before_click_arms_a_crosshair_instead_of_clicking() {
+        let mut s = pending_session();
+        let kb = kb();
+        // A single match advances into the click mode, which now waits.
+        assert_eq!(key(&kb, &mut s, 'a'), Outcome::Redraw);
+        assert_eq!(s.region(), Rect::new(1920.0, 0.0, 480.0, 360.0));
+        assert!(s.pending_click);
+        // The crosshair scene: two fills, no labels.
+        assert_eq!(tiles_shown(&s), 0);
+        assert_eq!(
+            s.scene
+                .prims
+                .iter()
+                .filter(|p| matches!(p, Prim::Fill { .. }))
+                .count(),
+            2
+        );
+        // Letters are ignored while the click is armed.
+        assert_eq!(key(&kb, &mut s, 'z'), Outcome::None);
+        assert!(s.pending_click);
+    }
+
+    #[test]
+    fn enter_clicks_where_the_crosshair_stands() {
+        let mut s = pending_session();
+        let kb = kb();
+        key(&kb, &mut s, 'a');
+        assert_eq!(
+            s.on_key(evdev::KEY_ENTER, &kb),
+            Outcome::Warp {
+                point: (2160.0, 180.0), // center of tile a
+                then: WarpThen::Click { button: 0x110 },
+            }
+        );
+    }
+
+    #[test]
+    fn esc_while_the_click_is_armed_cancels_without_clicking() {
+        let mut s = pending_session();
+        let kb = kb();
+        key(&kb, &mut s, 'a');
+        assert_eq!(s.on_key(evdev::KEY_ESC, &kb), Outcome::Exit { code: 0 });
+    }
+
+    #[test]
+    fn backspace_from_the_armed_click_returns_to_the_tiles() {
+        let mut s = pending_session();
+        let kb = kb();
+        key(&kb, &mut s, 'a');
+        assert_eq!(s.on_key(evdev::KEY_BACKSPACE, &kb), Outcome::Redraw);
+        assert!(!s.pending_click);
+        // The first grid is back exactly as it was left, prefix "a" included, the selection
+        // still tile a.
+        assert_eq!(tiles_shown(&s), 1);
+        assert_eq!(s.region(), Rect::new(1920.0, 0.0, 480.0, 360.0));
+        // The prefix erases, then another route arms the click again, at the new tile.
+        assert_eq!(s.on_key(evdev::KEY_BACKSPACE, &kb), Outcome::Redraw);
+        assert_eq!(tiles_shown(&s), 24);
+        assert_eq!(key(&kb, &mut s, 'c'), Outcome::Redraw);
+        assert!(s.pending_click);
+        assert_eq!(
+            s.on_key(evdev::KEY_ENTER, &kb),
+            Outcome::Warp {
+                point: (3120.0, 180.0),
+                then: WarpThen::Click { button: 0x110 },
+            }
+        );
     }
 }

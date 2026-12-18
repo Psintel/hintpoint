@@ -456,6 +456,16 @@ fn try_run_keys(
         std::thread::sleep(Duration::from_millis(key_delay));
         Ok(())
     };
+    // Sway (wlroots headless) grants the keyboard focus lazily: the very first press after a
+    // virtual keyboard attaches can be swallowed into the focus hand-off (it arrives as an
+    // already-pressed key inside wl_keyboard.enter instead of a key event). One harmless
+    // backspace shakes the focus awake — it pops an empty prefix, so it changes nothing — and
+    // the real sequence starts once the hand-off has settled.
+    {
+        let mut time = now_millis();
+        send(&keyboard, &conn, &mut time, evdev::KEY_BACKSPACE, key_delay)?;
+        std::thread::sleep(Duration::from_millis(200));
+    }
     'resend: for attempt in 0..3u32 {
         if attempt > 0 {
             for _ in 0..8 {

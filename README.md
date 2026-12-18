@@ -103,7 +103,7 @@ back through the whole chain.
 | `bisect` | Divides the region into four quadrants (`a` `s` `d` `f`), the chosen quadrant divides again. Enter accepts, Backspace undoes. |
 | `split` | Arrow keys move the region's edges inward by an eighth per press. Enter accepts. |
 | `floating` | Regions given to hintpoint instead of derived from the screen: stdin, config, or `--detect`. |
-| `click` | Clicks the center of whatever was selected. Last in the chain. |
+| `click` | Clicks the center of whatever was selected. Last in the chain. With `general.confirm_before_click = true` it first shows a crosshair and waits for a confirm key: select the point with the keys, then Enter clicks — hands stay off the mouse. |
 
 ```sh
 hintpoint -o general.modes=recursive,click     # descend, Enter to click
@@ -153,6 +153,7 @@ is the authoritative list.
 modes = ["tile", "click"]         # the mode chain
 start_scope = "all"               # all, cursor, or an output name
 confirm_keys = ["enter", "space", "kpenter"]
+confirm_before_click = false      # true: select, then Enter clicks (no mouse)
 cancellation_status_code = 0      # exit code on Esc
 
 [mode_tile]

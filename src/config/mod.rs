@@ -253,6 +253,9 @@ pub struct General {
     pub debug: bool,
     /// Keys that confirm a selection (Enter/Space by default), comma-separated.
     pub confirm_keys: String,
+    /// When the chain ends with the click mode, wait for a confirm key before clicking
+    /// instead of clicking as soon as the selection completes.
+    pub confirm_before_click: bool,
 }
 
 impl General {
@@ -276,6 +279,7 @@ impl Default for General {
             warp_strategy: WarpStrategy::Auto,
             debug: false,
             confirm_keys: "enter,space,kpenter".to_string(),
+            confirm_before_click: false,
         }
     }
 }
@@ -429,6 +433,7 @@ pub const KEYS: &[KeyMeta] = &[
     KeyMeta { key: "mode_tile.label_symbols", kind: "string", default: "abcdefghijklmnopqrstuvwxyz", help: "Characters tile labels are built from; their count is the grid density unless mode_tile.grid_cells is set" },
     KeyMeta { key: "mode_tile.grid_cells", kind: "integer", default: "0", help: "Cells per grid level (0 = one per label symbol)" },
     KeyMeta { key: "general.confirm_keys", kind: "list", default: "enter,space,kpenter", help: "Keys that confirm a selection: enter, kpenter, space, tab or single characters" },
+    KeyMeta { key: "general.confirm_before_click", kind: "boolean", default: "false", help: "Wait for a confirm key before the click mode clicks (select with the keys, then Enter)" },
     KeyMeta { key: "mode_tile.label_font_size", kind: "string", default: "8 50% 100", help: "Label size as <min> <pct>% <max>: a share of the tile height, bounded" },
     KeyMeta { key: "mode_tile.label_color", kind: "color", default: "#ffffffdd", help: "Label color on selectable tiles" },
     KeyMeta { key: "mode_tile.label_select_color", kind: "color", default: "#ffdd00dd", help: "Label color of the tiles matched by the typed label" },
@@ -512,6 +517,9 @@ impl Config {
             "mode_tile.label_symbols" => t.label_symbols = v.to_string(),
             "mode_tile.grid_cells" => t.grid_cells = parse_num(v, key, "integer")?,
             "general.confirm_keys" => self.general.confirm_keys = v.to_string(),
+            "general.confirm_before_click" => {
+                self.general.confirm_before_click = parse_bool(v, key)?
+            }
             "mode_tile.label_font_size" => t.label_font_size = FontSizeSpec::parse(v)?,
             "mode_tile.label_color" => t.label_color = Rgba::parse(v)?,
             "mode_tile.label_select_color" => t.label_select_color = Rgba::parse(v)?,
@@ -680,9 +688,11 @@ mod tests {
 
     #[test]
     fn defaults_are_valid_and_mode_list_round_trips() {
-        let cfg = Config::load(None as Option<&Path>, &[]).unwrap();
+        // Not Config::load: that reads the user's real configuration file.
+        let cfg = Config::from_toml("", &[]).unwrap();
         assert_eq!(cfg.general.modes.0, vec![Mode::Tile, Mode::Click]);
         assert!(help_config().contains("general.modes"));
+        assert!(help_config().contains("general.confirm_before_click"));
     }
 
     #[test]

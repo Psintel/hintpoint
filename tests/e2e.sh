@@ -37,7 +37,8 @@ expect_in() {
     shift 5
     [ "$1" = "--" ] && shift
     local out code
-    out=$("$E2E" keys --type "$keys" --feed "$feed" -- "$HINTPOINT" "$@" 2>/tmp/hintpoint-e2e.log)
+    # -c /dev/null keeps the user's own configuration out of the tests.
+    out=$("$E2E" keys --type "$keys" --feed "$feed" -- "$HINTPOINT" -c /dev/null "$@" 2>/tmp/hintpoint-e2e.log)
     code=$?
     if [ "$code" = "$want_code" ] && [ "$out" = "${want_out//|/$'\n'}" ]; then
         echo "ok   $name"
@@ -130,7 +131,7 @@ click)
         kill $target_pid
         fail=$((fail + 1))
     else
-        "$E2E" keys --type "b" -- "$HINTPOINT" --scope "$click_output" \
+        "$E2E" keys --type "b" -- "$HINTPOINT" -c /dev/null --scope "$click_output" \
             -o general.warp_strategy=per-output > /tmp/hintpoint-e2e.log 2>&1
         hp_code=$?
         for _ in $(seq 100); do
@@ -175,7 +176,7 @@ pipeline)
     # The target is fullscreen and focused now: the helper must report exactly its rect.
     region=$("$ACTIVE")
     echo "active window reported as: $region"
-    out=$("$E2E" keys --type "a" --feed "$region" -- "$HINTPOINT" \
+    out=$("$E2E" keys --type "a" --feed "$region" -- "$HINTPOINT" -c /dev/null \
         --scope "$pipe_output" -o general.modes=floating,click 2>/tmp/hintpoint-e2e.log)
     hp_code=$?
     for _ in $(seq 100); do
@@ -235,7 +236,7 @@ drag)
         grep -q '^READY' /tmp/hintpoint-e2e-target.log && break
         sleep 0.05
     done
-    "$E2E" keys --delay 700 --key-delay 90 --type "a wait600 x" -- "$HINTPOINT" \
+    "$E2E" keys --delay 700 --key-delay 90 --type "a wait600 x" -- "$HINTPOINT" -c /dev/null \
         --scope "$drag_output" -d > /tmp/hintpoint-e2e.log 2>&1
     hp_code=$?
     for _ in $(seq 200); do
@@ -414,7 +415,7 @@ for index, c in enumerate(clients):
         sed -n "s/^  $REF  *logical \([0-9]*\)x\([0-9]*\)+\(-\{0,1\}[0-9]*\)+\(-\{0,1\}[0-9]*\).*/\1 \2 \3 \4/p" |
         awk '{printf "%d %d", $3 + $1 / 2, $4 + $2 / 2}')
     "$E2E" warp $center >/dev/null 2>&1
-    out=$("$E2E" keys --type "b" -- "$HINTPOINT" --print-only --scope cursor 2>/tmp/hintpoint-e2e.log)
+    out=$("$E2E" keys --type "b" -- "$HINTPOINT" -c /dev/null --print-only --scope cursor 2>/tmp/hintpoint-e2e.log)
     code=$?
     started_on=$(sed -n 's/.*selection starts on \([^ ]*\) .*/\1/p' /tmp/hintpoint-e2e.log)
     want=$(want_tile b ${DENSITY:-0} $REF)
