@@ -1,0 +1,34 @@
+[package]
+name = "hintpoint"
+version = "0.1.0"
+repository = "https://github.com/Psintel/hintpoint"
+readme = "README.md"
+keywords = ["wayland", "keyboard", "mouse", "pointer", "wlroots"]
+categories = ["command-line-utilities"]
+edition = "2021"
+description = "Keyboard-driven mouse pointer tool for Wayland with first-class multi-monitor support"
+license = "GPL-3.0-only"
+
+[dependencies]
+calloop = "0.14.5"
+calloop-wayland-source = "0.4.2"
+clap = { version = "4.6.10", features = ["derive"] }
+fontdue = { version = "0.9.5", default-features = false, features = ["std", "simd", "hashbrown"] }
+memmap2 = "0.9.12"
+serde = { version = "1.0.230", features = ["derive"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
+toml = "1.2.3"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+xkbcommon = "0.9.0"
+serde_json = "1.0"
+
+# The active-window helper parses the compositors' JSON answers.
+[[bin]]
+name = "hintpoint-active-window"
+path = "src/bin/active_window.rs"
+
+# Only for the end-to-end test driver in examples/e2e.rs.
+[dev-dependencies]
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }

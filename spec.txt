@@ -1,0 +1,45 @@
+hintpoint — Specification
+1. Purpose
+A keyboard-driven mouse pointer tool for Wayland: select a screen region via hints/recursive division, then click or drag. Inspired by moverest/wl-kbptr but a clean-room Rust implementation with different goals:
+
+Single static binary, minimal dependencies: no OpenCV, no cairo, no pixman.
+Runtime system libs: only libwayland and libxkbcommon (present on any Wayland desktop).
+First-class multi-monitor support (author runs exactly 2 outputs; multi-output correctness is a release blocker, not a nice-to-have).
+2. Target compositors (v1 scope)
+✅ wlroots family: Sway, Hyprland, niri, dwl, labwc — via zwlr_virtual_pointer_v2 (or ext-virtual-keyboard if needed), zwlr_layer_shell_v1, zwlr_screencopy_v1.
+❌ KWin / Mutter — out of scope for v1. Possible later fallback: --print-only + ydotool (as upstream does).
+Test matrix must include: 2 monitors with different resolutions and different fractional scale factors; monitors spanning different positions (negative coords).
+3. Modes (chainable, like upstream)
+floating — region source: stdin (WxH+X+Y per line), config-declared regions, or auto-detection (§5).
+tile — grid of labeled tiles; type a label to select.
+bisect — recursively halve the region; Enter/Space moves cursor to the marker.
+split — divide region with arrow keys.
+click — click center of selected region.
+Rules:
+
+Modes chain: modes=tile,bisect; Backspace steps back across the whole chain.
+Esc cancels; nothing is clicked if canceled.
+Click buttons: g/h/b (layout-aware via xkbcommon — key positions, not characters, so non-QWERTY layouts work).
+Drag mode (-d/--drag): click-hold on first selection, release on second — for text selection.
+4. Overlay rendering
+One layer-shell overlay surface per output, each positioned/scaled correctly for that output's transform and scale.
+Rendering: tiny-skia (CPU raster, no GPU stack) + fontdue glyph rendering (pure Rust; no freetype/harfbuzz).
+Correct fractional-scale handling (fractional-scale-v1 protocol + buffer scale, crisp labels at any scale).
+Dark translucent backdrop over the unselected area, readable labels on any background.
+5. Region detection (replaces OpenCV)
+v1.0 may ship without auto-detection: tile + bisect + split + stdin/config floating cover the main use cases, detection must not block the release.
+Detection (v1.x): pure-Rust heuristic — screencopy frame → downsample 4–8× → color quantization → connected components → merged rectangular regions, ranked by size. O(n), tens of MB RAM max, no ML.
+Alternative source (often more reliable): user-declared regions in config.
+6. Extras beyond upstream
+Explicit multi-output handling: cursor mapping across outputs with different scales/positions (upstream is broken on multi-monitor compositors like Wayfire).
+Helper binary (same crate, feature flag) reporting the active window's geometry via sway IPC / ext-foreign-toplevel-list — replaces the bash helper wl-kbptr-sway-active-win.
+Good scripting support: --print-only, dry-run, machine-readable stdout.
+Config file (TOML) + -o key=value CLI overrides + --help-config, mirroring upstream ergonomics.
+7. Crates (all lightweight, pure Rust where possible)
+wayland-client, wayland-protocols-wlr, wayland-protocols / wayland-protocols-plasma (as needed), xkbcommon (thin binding to system lib), tiny-skia, fontdue, calloop (event loop; no tokio), clap, serde + toml.
+
+8. Milestones
+M1 — virtual pointer + tile mode + overlay on a single output. Usable end-to-end.
+M2 — bisect/split, drag, config file, multi-output (2 monitors, mixed scales — the release blocker).
+M3 — floating via stdin/config regions; active-window helper.
+M4 — auto-detection (§5), fractional-scale polish, --print-only/scripting hardening.
