@@ -1,6 +1,6 @@
 [package]
 name = "hintpoint"
-version = "0.1.0"
+version = "0.1.1"
 repository = "https://github.com/Psintel/hintpoint"
 readme = "README.md"
 keywords = ["wayland", "keyboard", "mouse", "pointer", "wlroots"]

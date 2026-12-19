@@ -74,7 +74,12 @@ fn detect_space_regions(
     conn: &Connection,
     wl_outputs: &HashMap<OutputId, wl_output::WlOutput>,
     space: &SelectionSpace,
+    buttons: bool,
 ) -> Result<Vec<Rect>, String> {
+    if buttons {
+        // Buttons are a pixel-level notion: an IPC window list cannot provide them.
+        return detect_buttons_in_space(conn, wl_outputs, space);
+    }
     // Where the compositor talks Hyprland dialect (Hyprland itself, rhine), the window list
     // is the ground truth: real rects, no pixel archaeology.
     if let Ok(windows) = crate::ipc::hyprland_client_windows() {
@@ -103,6 +108,30 @@ fn detect_space_regions(
     Ok(regions)
 }
 
+/// The button scan over every output of the space: a fine-grained pixel pass, two buffer
+/// pixels per detection cell.
+fn detect_buttons_in_space(
+    conn: &Connection,
+    wl_outputs: &HashMap<OutputId, wl_output::WlOutput>,
+    space: &SelectionSpace,
+) -> Result<Vec<Rect>, String> {
+    let mut buttons = Vec::new();
+    for output in &space.outputs {
+        let Some(proxy) = wl_outputs.get(&output.id) else {
+            continue;
+        };
+        let frame = crate::capture::capture_output(conn, proxy, Duration::from_millis(1000))?;
+        buttons.extend(crate::detect::detect_buttons(
+            &frame.pixels,
+            frame.width,
+            frame.height,
+            frame.stride,
+            output,
+        ));
+    }
+    Ok(buttons)
+}
+
 /// Everything a session needs besides defaults.
 pub struct SessionOptions {
     pub cfg: Config,
@@ -118,6 +147,8 @@ pub struct SessionOptions {
     pub region_specs: Vec<RegionSpec>,
     /// Detect regions on screen (spec §5) and feed them to floating mode.
     pub detect: bool,
+    /// `--detect-buttons`: scan for buttons instead of whole regions.
+    pub detect_buttons: bool,
 }
 
 /// Error produced while redrawing one overlay.
@@ -336,6 +367,7 @@ pub struct WaylandApp {
     region_specs: Vec<RegionSpec>,
     /// Detect regions on screen (spec §5) and feed them to floating mode.
     detect: bool,
+    detect_buttons: bool,
     session: Option<Session>,
     /// The geometry the session was built for. A difference restarts it (invariant I5).
     session_geometry: Geometry,
@@ -452,6 +484,7 @@ impl WaylandApp {
             drag: opts.drag,
             region_specs: opts.region_specs,
             detect: opts.detect,
+            detect_buttons: opts.detect_buttons,
             session: None,
             session_geometry: Vec::new(),
             phase: Phase::Starting {
@@ -959,16 +992,16 @@ impl WaylandApp {
             Err(message) => return self.fail(message, exit::CONFIG),
         };
         // Detection replaces the other region sources: the screen is the freshest truth.
-        if self.detect
+        let detecting = (self.detect || self.detect_buttons)
             && self
                 .cfg
                 .general
                 .modes
                 .0
-                .contains(&crate::config::Mode::Floating)
-        {
+                .contains(&crate::config::Mode::Floating);
+        if detecting {
             debug_log!(self, "detecting regions on the session's outputs");
-            match detect_space_regions(&self.conn, &self.wl_outputs, &space) {
+            match detect_space_regions(&self.conn, &self.wl_outputs, &space, self.detect_buttons) {
                 Ok(rects) => {
                     debug_log!(self, "detected {} region(s)", rects.len());
                     self.region_specs = rects

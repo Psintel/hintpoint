@@ -37,6 +37,11 @@ pub struct Cli {
     #[arg(long)]
     pub detect: bool,
 
+    /// Detect clickable buttons (small uniform rectangles on a contrasting background) and
+    /// feed them to floating mode.
+    #[arg(long)]
+    pub detect_buttons: bool,
+
     /// Detect regions on every output, print them as WxH+X+Y lines, and exit.
     #[arg(long)]
     pub detect_regions: bool,

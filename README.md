@@ -96,7 +96,8 @@ hintpoint [OPTIONS]
 | `--scope SCOPE` | Start on `all` outputs, `cursor` (the output under the pointer), or an output name |
 | `-d, --drag` | Press the button at the first selection, release at the second |
 | `--detect` | Detect regions on screen and offer them in floating mode |
-| `--detect-regions` | Print the detected regions and exit |
+| `--detect-buttons` | Detect clickable buttons (small uniform rectangles on a contrasting background) and offer them in floating mode |
+| `--detect-regions` | Print what the active detector finds and exit |
 | `--print-only` | Print the selected region instead of moving or clicking |
 | `--click` | Click wherever the cursor stands right now and exit — the second half of a keyboard-only two-step flow |
 | `--dry-run` | Check config, protocols and outputs, then exit |
@@ -156,6 +157,17 @@ hintpoint-active-window --json
 `--detect` asks the compositor's IPC for the window list when one is available (Hyprland-style
 socket), and otherwise falls back to a pixel heuristic on a `zwlr_screencopy` frame. The pixel
 pass is useful on sparse desktops; the IPC path is the reliable one.
+
+`--detect-buttons` scans the pixels for click targets instead of whole windows, with an
+edge-based pass in the spirit of wl-kbptr (implemented from scratch): Canny edges, a dilation
+that fuses an icon's strokes with its label, then size-filtered bounding boxes. Flat icons,
+text buttons and menu rows without any fill are found the same way filled buttons are.
+Combine it with floating mode to click UI elements directly:
+
+```sh
+hintpoint --detect-buttons -o general.modes=floating,click
+hintpoint --detect-buttons --detect-regions   # just print what was found
+```
 
 ## Configuration
 

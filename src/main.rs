@@ -130,7 +130,7 @@ fn main() -> ExitCode {
     };
 
     if cli.detect_regions {
-        return match detect_and_print() {
+        return match detect_and_print(cli.detect_buttons) {
             Ok(()) => exit_code(exit::OK),
             Err(e) => fail(e, exit::WAYLAND),
         };
@@ -183,6 +183,7 @@ fn main() -> ExitCode {
         drag: cli.drag,
         region_specs,
         detect: cli.detect,
+        detect_buttons: cli.detect_buttons,
     };
     match run_session(options, debug) {
         Ok(code) => exit_code(code),
@@ -214,22 +215,25 @@ fn wayland_code(error: &WaylandError) -> i32 {
 
 /// `--detect-regions`: print the detected regions as WxH+X+Y lines. The compositor's window
 /// list first (where available), the pixel heuristic per output as the fallback.
-fn detect_and_print() -> Result<(), WaylandError> {
+fn detect_and_print(buttons: bool) -> Result<(), WaylandError> {
     let view = hintpoint::wayland::open_output_view()?;
-    if let Ok(windows) = hintpoint::ipc::hyprland_client_windows() {
-        if !windows.is_empty() {
-            for window in windows {
-                let r = window.rect;
-                println!(
-                    "{}x{}+{}+{} {}",
-                    crate_number(r.width),
-                    crate_number(r.height),
-                    crate_number(r.x),
-                    crate_number(r.y),
-                    window.class
-                );
+    if !buttons {
+        // The window list cannot know buttons; the pixel scans below handle those.
+        if let Ok(windows) = hintpoint::ipc::hyprland_client_windows() {
+            if !windows.is_empty() {
+                for window in windows {
+                    let r = window.rect;
+                    println!(
+                        "{}x{}+{}+{} {}",
+                        crate_number(r.width),
+                        crate_number(r.height),
+                        crate_number(r.x),
+                        crate_number(r.y),
+                        window.class
+                    );
+                }
+                return Ok(());
             }
-            return Ok(());
         }
     }
     let scope = hintpoint::region::SelectionSpace::all(&view.layout);
@@ -240,6 +244,24 @@ fn detect_and_print() -> Result<(), WaylandError> {
         let frame =
             hintpoint::capture::capture_output(&view.conn, proxy, Duration::from_millis(1000))
                 .map_err(WaylandError::Other)?;
+        if buttons {
+            for rect in hintpoint::detect::detect_buttons(
+                &frame.pixels,
+                frame.width,
+                frame.height,
+                frame.stride,
+                &output,
+            ) {
+                println!(
+                    "{}x{}+{}+{}",
+                    crate_number(rect.width),
+                    crate_number(rect.height),
+                    crate_number(rect.x),
+                    crate_number(rect.y)
+                );
+            }
+            continue;
+        }
         let cell = (frame.width / 480).max(4);
         for rect in hintpoint::detect::detect_regions(
             &frame.pixels,
