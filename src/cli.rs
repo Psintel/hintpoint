@@ -37,8 +37,8 @@ pub struct Cli {
     #[arg(long)]
     pub detect: bool,
 
-    /// Detect clickable buttons (small uniform rectangles on a contrasting background) and
-    /// feed them to floating mode.
+    /// Detect clickable elements on screen (buttons, icons, menu rows) and feed them to
+    /// floating mode.
     #[arg(long)]
     pub detect_buttons: bool,
 

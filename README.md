@@ -96,7 +96,7 @@ hintpoint [OPTIONS]
 | `--scope SCOPE` | Start on `all` outputs, `cursor` (the output under the pointer), or an output name |
 | `-d, --drag` | Press the button at the first selection, release at the second |
 | `--detect` | Detect regions on screen and offer them in floating mode |
-| `--detect-buttons` | Detect clickable buttons (small uniform rectangles on a contrasting background) and offer them in floating mode |
+| `--detect-buttons` | Detect clickable elements on screen (buttons, icons, menu rows) and offer them in floating mode |
 | `--detect-regions` | Print what the active detector finds and exit |
 | `--print-only` | Print the selected region instead of moving or clicking |
 | `--click` | Click wherever the cursor stands right now and exit — the second half of a keyboard-only two-step flow |
@@ -158,14 +158,18 @@ hintpoint-active-window --json
 socket), and otherwise falls back to a pixel heuristic on a `zwlr_screencopy` frame. The pixel
 pass is useful on sparse desktops; the IPC path is the reliable one.
 
-`--detect-buttons` scans the pixels for click targets instead of whole windows, with an
-edge-based pass in the spirit of wl-kbptr (implemented from scratch): Canny edges, a dilation
-that fuses an icon's strokes with its label, then size-filtered bounding boxes. Flat icons,
-text buttons and menu rows without any fill are found the same way filled buttons are.
-Combine it with floating mode to click UI elements directly:
+`--detect-buttons` scans the pixels for click targets instead of whole windows. It is a port
+of [wl-kbptr](https://github.com/moverest/wl-kbptr)'s detection: Canny edges, a dilation that
+fuses an icon's strokes with its label, then the boxes of the resulting contours minus the
+ones its nesting filter drops. Flat icons, text buttons and menu rows without any fill are
+found the same way filled buttons are, and it produces the same boxes wl-kbptr does. It needs
+`wlr-screencopy` and finds several hundred targets on a full desktop. Combine it with
+floating mode to click UI elements directly: the label of a target selects it, and the click
+mode fires at once unless `general.confirm_before_click` is on.
 
 ```sh
 hintpoint --detect-buttons -o general.modes=floating,click
+hintpoint --detect-buttons -o general.modes=floating,click -o general.confirm_before_click=false
 hintpoint --detect-buttons --detect-regions   # just print what was found
 ```
 

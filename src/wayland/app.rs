@@ -126,6 +126,7 @@ fn detect_buttons_in_space(
             frame.width,
             frame.height,
             frame.stride,
+            frame.rgb_first,
             output,
         ));
     }
