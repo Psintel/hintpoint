@@ -250,6 +250,7 @@ fn detect_and_print(buttons: bool) -> Result<(), WaylandError> {
                 frame.width,
                 frame.height,
                 frame.stride,
+                frame.rgb_first,
                 &output,
             ) {
                 println!(
