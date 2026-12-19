@@ -14,6 +14,7 @@ use calloop_wayland_source::WaylandSource;
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
+    wl_region,
     wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
@@ -43,6 +44,8 @@ use crate::wayland::WaylandError;
 const WARP_READBACK_TIMEOUT: Duration = Duration::from_millis(150);
 /// How long to wait for the pointer position that decides a `cursor` start scope.
 const SCOPE_TIMEOUT: Duration = Duration::from_millis(250);
+/// `--click` waits longer than a scope resolution: the cursor position is worth the wait.
+const CLICK_SCOPE_TIMEOUT: Duration = Duration::from_millis(600);
 /// How long the first frame of every overlay may take.
 const START_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a drag press may take to reach the surface beneath before the overlays are
@@ -109,6 +112,8 @@ pub struct SessionOptions {
     pub scope: StartScope,
     /// Select and report the target without moving the pointer or clicking.
     pub print_only: bool,
+    /// `--click`: press and release at the cursor's current position, no selection.
+    pub click: bool,
     /// Drag: the click mode presses on the first pass and releases on the second.
     pub drag: bool,
     /// Floating regions, from piped stdin. Empty means the configuration's `[[regions]]` —
@@ -327,6 +332,13 @@ pub struct WaylandApp {
     /// For a `cursor` scope: the output the session started on.
     scope_output: Option<OutputId>,
     print_only: bool,
+    click: bool,
+    /// Milliseconds to let the compositor settle the overlay-hide focus change before the
+    /// button fires. `--click` needs it: the hide happens in a fresh process, where the
+    /// compositor's focus recompute races the button.
+    click_grace_ms: Option<u64>,
+    /// `--click` has emptied the overlays' input region, so they no longer take the cursor.
+    click_input_detached: bool,
     /// Drag mode, handed to every session this app builds.
     drag: bool,
     /// Floating regions, handed to every session this app builds.
@@ -445,6 +457,9 @@ impl WaylandApp {
             cfg: opts.cfg,
             scope_output: None,
             print_only: opts.print_only,
+            click: opts.click,
+            click_grace_ms: None,
+            click_input_detached: false,
             drag: opts.drag,
             region_specs: opts.region_specs,
             detect: opts.detect,
@@ -824,6 +839,17 @@ impl WaylandApp {
             Phase::ResolvingScope { deadline } => {
                 let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
                 if have_pointer || Instant::now() >= deadline {
+                    if self.click {
+                        // The exact cursor position, reported by the overlays themselves.
+                        if have_pointer {
+                            self.click_at_cursor();
+                        } else {
+                            // Nothing ever told us where the cursor is: click blind and let
+                            // the compositor's own focus machinery pick the surface.
+                            self.click_here();
+                        }
+                        return;
+                    }
                     if !have_pointer {
                         debug_log!(
                             self,
@@ -855,6 +881,26 @@ impl WaylandApp {
 
     /// Decide the selection scope; when it depends on the pointer, wait briefly for its position.
     fn begin_scope(&mut self) {
+        if self.click {
+            let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
+            if have_pointer {
+                self.click_at_cursor();
+            } else {
+                // A compositor re-evaluates pointer focus on motion events only: without a
+                // nudge it may leave the fresh overlays unfocused indefinitely, and the
+                // cursor position would never be reported. The wait is short — a deliberate
+                // click is worth it — and the deadline falls back to a blind click.
+                self.init_virtual_pointer();
+                if let Some(vptr) = self.vptr.as_mut() {
+                    let qh = self.qh.clone();
+                    vptr.nudge(self.last_input_time, &qh);
+                }
+                self.phase = Phase::ResolvingScope {
+                    deadline: Instant::now() + CLICK_SCOPE_TIMEOUT,
+                };
+            }
+            return;
+        }
         let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
         let needs_pointer =
             self.scope == StartScope::Cursor && self.scope_output.is_none() && !have_pointer;
@@ -865,6 +911,55 @@ impl WaylandApp {
         } else {
             self.start_session();
         }
+    }
+
+    /// `--click` with a known position: the proven click path — the cursor is verified at
+    /// the point the overlays just reported, the overlays hide, and the button fires there.
+    fn click_at_cursor(&mut self) {
+        let point = self
+            .cursor
+            .map(|c| c.gl)
+            .expect("click_at_cursor runs with a pointer position");
+        let button = self.cfg.mode_click.button.evdev();
+        self.click_grace_ms = Some(120);
+        self.begin_warp(point, WarpThen::Click { button });
+    }
+
+    /// `--click` fallback: press and release the configured button at wherever the compositor's cursor
+    /// stands right now — the companion of a selection session that left the cursor at the
+    /// target. No overlays and no warping: the coordinates are the compositor's business.
+    fn click_here(&mut self) {
+        if self.vptr.is_none() {
+            self.init_virtual_pointer();
+        }
+        let Some(vptr) = self.vptr.as_mut() else {
+            // Globals may still be trickling in; the next tick retries until the deadline.
+            if Instant::now() >= self.start + START_TIMEOUT {
+                return self.fail(
+                    "the compositor has no zwlr_virtual_pointer_manager_v1".to_string(),
+                    exit::NO_PROTOCOLS,
+                );
+            }
+            return;
+        };
+        let button = self.cfg.mode_click.button.evdev();
+        let qh = self.qh.clone();
+        // The motion first: the compositor recomputes pointer focus on it, so the click
+        // lands on the surface under the cursor instead of nowhere. A real timestamp and a
+        // moment between the two: a compositor may not have settled the focus change before
+        // the button arrives.
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u32)
+            .unwrap_or(1);
+        vptr.nudge(time, &qh);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        vptr.click(button, time.saturating_add(20), &qh);
+        debug_log!(
+            self,
+            "button {button:#x} click at the current cursor position"
+        );
+        self.finish(exit::OK);
     }
 
     /// The outputs the session selects in.
@@ -1163,7 +1258,15 @@ impl WaylandApp {
                 None => "click",
             }
         );
-        self.hide_overlays();
+        if !self.click {
+            self.hide_overlays();
+        }
+        if let Some(ms) = self.click_grace_ms {
+            // The hide is applied through the compositor's transaction machinery; the focus
+            // change that follows it needs a moment, and another motion to be evaluated.
+            debug_log!(self, "letting the hide settle for {ms} ms");
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         {
             let vptr = self.vptr.as_mut().expect("checked just above");
             let qh = self.qh.clone();
@@ -1178,6 +1281,10 @@ impl WaylandApp {
                 ) {
                     // The cursor was verified at the point just before; the button stays there.
                     debug_log!(self, "cannot repeat the motion after hiding: {message}");
+                }
+                if let Some(ms) = self.click_grace_ms {
+                    debug_log!(self, "letting the compositor settle the focus for {ms} ms");
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
             }
             match press_only {
@@ -1295,6 +1402,29 @@ impl WaylandApp {
             gl.0,
             gl.1
         );
+        if self.click && !self.click_input_detached {
+            // The position is in; the overlays must not take the button that follows. An
+            // empty input region detaches them without an unmap, so the compositor hands
+            // pointer focus straight to the surface under the cursor.
+            self.click_input_detached = true;
+            self.detach_overlay_input();
+        }
+    }
+
+    /// Empty the input region of every overlay and commit.
+    fn detach_overlay_input(&mut self) {
+        let Some(compositor) = self.compositor.clone() else {
+            return;
+        };
+        let region = compositor.create_region(&self.qh, ());
+        region.add(0, 0, 0, 0);
+        for overlay in self.overlays.values() {
+            overlay.wl_surface.set_input_region(Some(&region));
+            overlay.wl_surface.commit();
+        }
+        region.destroy();
+        let _ = self.conn.flush();
+        debug_log!(self, "the overlays no longer take input");
     }
 
     fn shutdown(&mut self) {
@@ -1571,6 +1701,18 @@ impl Dispatch<wl_compositor::WlCompositor, ()> for WaylandApp {
         _: &mut Self,
         _: &wl_compositor::WlCompositor,
         _: wl_compositor::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_region::WlRegion, ()> for WaylandApp {
+    fn event(
+        _: &mut Self,
+        _: &wl_region::WlRegion,
+        _: wl_region::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,

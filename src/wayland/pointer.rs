@@ -258,6 +258,21 @@ impl VirtualPointerController {
         self.send_button(button, false, time, qh);
     }
 
+    /// A zero motion at the cursor's current position. A compositor re-evaluates pointer
+    /// focus on every motion event, so this re-attaches the cursor to whatever surface is
+    /// under it — `--click` needs it, because the devices of the session that parked the
+    /// cursor are gone by the time the click arrives, and focus does not survive them.
+    pub fn nudge<D>(&mut self, time: u32, qh: &QueueHandle<D>)
+    where
+        D: Dispatch<Manager, ()> + Dispatch<Ptr, ()> + 'static,
+    {
+        self.last_time = time;
+        let ptr = self.layout_pointer(qh);
+        ptr.motion(time, 0.0, 0.0);
+        ptr.frame();
+        let _ = self.conn.flush();
+    }
+
     /// Release the held button, if any (invariant I6).
     pub fn release_if_held<D>(&mut self, qh: &QueueHandle<D>)
     where

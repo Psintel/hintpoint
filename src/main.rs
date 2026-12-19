@@ -179,6 +179,7 @@ fn main() -> ExitCode {
         cfg,
         scope,
         print_only: cli.print_only,
+        click: cli.click,
         drag: cli.drag,
         region_specs,
         detect: cli.detect,

@@ -29,6 +29,10 @@ pub struct Cli {
     #[arg(long)]
     pub print_only: bool,
 
+    /// Click at the current cursor position and exit. No selection, no overlays.
+    #[arg(long)]
+    pub click: bool,
+
     /// Detect selectable regions on screen (spec §5) and feed them to floating mode.
     #[arg(long)]
     pub detect: bool,
