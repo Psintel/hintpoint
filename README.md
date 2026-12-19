@@ -70,6 +70,19 @@ riverctl map normal Super M spawn hintpoint
 riverctl map normal Super D spawn hintpoint -d
 ```
 
+### A two-key, fully keyboard-free click
+
+One binding selects the point, a second one clicks it — nothing is ever clicked by accident:
+
+```
+riverctl map normal Super G spawn hintpoint -o general.modes=tile      # aim: the cursor stays at the point
+riverctl map normal Super F spawn hintpoint --click                    # fire: click at the cursor
+```
+
+`--click` sends the configured button at the cursor's current position; it opens no
+selection UI. Pair it with `general.confirm_before_click = true` if you prefer Enter
+inside a single session instead of two bindings.
+
 A session shows the grid, waits for your keys, and exits. Esc always cancels and never clicks.
 
 ```
@@ -85,6 +98,7 @@ hintpoint [OPTIONS]
 | `--detect` | Detect regions on screen and offer them in floating mode |
 | `--detect-regions` | Print the detected regions and exit |
 | `--print-only` | Print the selected region instead of moving or clicking |
+| `--click` | Click wherever the cursor stands right now and exit — the second half of a keyboard-only two-step flow |
 | `--dry-run` | Check config, protocols and outputs, then exit |
 | `--warp-strategy …` | `auto`, `per-output` or `layout-absolute` cursor motion |
 | `--list-outputs`, `--list-globals` | Diagnostics |

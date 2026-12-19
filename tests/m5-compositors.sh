@@ -65,10 +65,6 @@ EOF
             sleep 0.2
         done
         WD=$(wait_socket "$marker" 40)
-        if command -v swaymsg >/dev/null && [ -n "${IPC:-}" ]; then
-            swaymsg -s "$IPC" create_output >/dev/null 2>&1
-            sleep 0.5
-        fi
         ;;
     labwc)
         WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \

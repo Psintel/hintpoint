@@ -267,7 +267,13 @@ impl VirtualPointerController {
         D: Dispatch<Manager, ()> + Dispatch<Ptr, ()> + 'static,
     {
         self.last_time = time;
-        let ptr = self.layout_pointer(qh);
+        // The same device the button will use: compositors that track gestures per device
+        // need the motion and the button on one pointer.
+        let ptr: &Ptr = match self.last_used {
+            Some(LastUsed::Output(id)) => self.output_pointers.get(&id),
+            Some(LastUsed::Layout) | None => Some(self.layout_pointer(qh)),
+        }
+        .expect("a virtual pointer exists for the nudge");
         ptr.motion(time, 0.0, 0.0);
         ptr.frame();
         let _ = self.conn.flush();

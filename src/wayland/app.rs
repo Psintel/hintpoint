@@ -13,9 +13,8 @@ use calloop::EventLoop;
 use calloop_wayland_source::WaylandSource;
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
-    wl_region,
-    wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
+    wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -44,8 +43,6 @@ use crate::wayland::WaylandError;
 const WARP_READBACK_TIMEOUT: Duration = Duration::from_millis(150);
 /// How long to wait for the pointer position that decides a `cursor` start scope.
 const SCOPE_TIMEOUT: Duration = Duration::from_millis(250);
-/// `--click` waits longer than a scope resolution: the cursor position is worth the wait.
-const CLICK_SCOPE_TIMEOUT: Duration = Duration::from_millis(600);
 /// How long the first frame of every overlay may take.
 const START_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a drag press may take to reach the surface beneath before the overlays are
@@ -333,12 +330,6 @@ pub struct WaylandApp {
     scope_output: Option<OutputId>,
     print_only: bool,
     click: bool,
-    /// Milliseconds to let the compositor settle the overlay-hide focus change before the
-    /// button fires. `--click` needs it: the hide happens in a fresh process, where the
-    /// compositor's focus recompute races the button.
-    click_grace_ms: Option<u64>,
-    /// `--click` has emptied the overlays' input region, so they no longer take the cursor.
-    click_input_detached: bool,
     /// Drag mode, handed to every session this app builds.
     drag: bool,
     /// Floating regions, handed to every session this app builds.
@@ -458,8 +449,6 @@ impl WaylandApp {
             scope_output: None,
             print_only: opts.print_only,
             click: opts.click,
-            click_grace_ms: None,
-            click_input_detached: false,
             drag: opts.drag,
             region_specs: opts.region_specs,
             detect: opts.detect,
@@ -617,6 +606,11 @@ impl WaylandApp {
     }
 
     fn create_overlay(&mut self, id: OutputId) -> Result<(), String> {
+        if self.click {
+            // The click goes wherever the cursor already stands; no surface of ours may sit
+            // under it and swallow the button.
+            return Ok(());
+        }
         let compositor = self.compositor.clone().ok_or("wl_compositor is missing")?;
         let layer_shell = self
             .layer_shell
@@ -807,8 +801,9 @@ impl WaylandApp {
     fn advance_phase(&mut self) {
         match self.phase {
             Phase::Starting { deadline } => {
-                if self.all_overlays_mapped() {
-                    // A layer surface only receives input once it is mapped.
+                if self.click || self.all_overlays_mapped() {
+                    // A layer surface only receives input once it is mapped. `--click` needs
+                    // no surface at all: it can act as soon as the globals are there.
                     self.begin_scope();
                 } else if Instant::now() >= deadline {
                     self.fail(
@@ -839,17 +834,6 @@ impl WaylandApp {
             Phase::ResolvingScope { deadline } => {
                 let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
                 if have_pointer || Instant::now() >= deadline {
-                    if self.click {
-                        // The exact cursor position, reported by the overlays themselves.
-                        if have_pointer {
-                            self.click_at_cursor();
-                        } else {
-                            // Nothing ever told us where the cursor is: click blind and let
-                            // the compositor's own focus machinery pick the surface.
-                            self.click_here();
-                        }
-                        return;
-                    }
                     if !have_pointer {
                         debug_log!(
                             self,
@@ -882,24 +866,7 @@ impl WaylandApp {
     /// Decide the selection scope; when it depends on the pointer, wait briefly for its position.
     fn begin_scope(&mut self) {
         if self.click {
-            let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
-            if have_pointer {
-                self.click_at_cursor();
-            } else {
-                // A compositor re-evaluates pointer focus on motion events only: without a
-                // nudge it may leave the fresh overlays unfocused indefinitely, and the
-                // cursor position would never be reported. The wait is short — a deliberate
-                // click is worth it — and the deadline falls back to a blind click.
-                self.init_virtual_pointer();
-                if let Some(vptr) = self.vptr.as_mut() {
-                    let qh = self.qh.clone();
-                    vptr.nudge(self.last_input_time, &qh);
-                }
-                self.phase = Phase::ResolvingScope {
-                    deadline: Instant::now() + CLICK_SCOPE_TIMEOUT,
-                };
-            }
-            return;
+            return self.click_here();
         }
         let have_pointer = self.pointer_on_overlay && self.cursor.is_some();
         let needs_pointer =
@@ -911,18 +878,6 @@ impl WaylandApp {
         } else {
             self.start_session();
         }
-    }
-
-    /// `--click` with a known position: the proven click path — the cursor is verified at
-    /// the point the overlays just reported, the overlays hide, and the button fires there.
-    fn click_at_cursor(&mut self) {
-        let point = self
-            .cursor
-            .map(|c| c.gl)
-            .expect("click_at_cursor runs with a pointer position");
-        let button = self.cfg.mode_click.button.evdev();
-        self.click_grace_ms = Some(120);
-        self.begin_warp(point, WarpThen::Click { button });
     }
 
     /// `--click` fallback: press and release the configured button at wherever the compositor's cursor
@@ -1258,15 +1213,7 @@ impl WaylandApp {
                 None => "click",
             }
         );
-        if !self.click {
-            self.hide_overlays();
-        }
-        if let Some(ms) = self.click_grace_ms {
-            // The hide is applied through the compositor's transaction machinery; the focus
-            // change that follows it needs a moment, and another motion to be evaluated.
-            debug_log!(self, "letting the hide settle for {ms} ms");
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
+        self.hide_overlays();
         {
             let vptr = self.vptr.as_mut().expect("checked just above");
             let qh = self.qh.clone();
@@ -1281,10 +1228,6 @@ impl WaylandApp {
                 ) {
                     // The cursor was verified at the point just before; the button stays there.
                     debug_log!(self, "cannot repeat the motion after hiding: {message}");
-                }
-                if let Some(ms) = self.click_grace_ms {
-                    debug_log!(self, "letting the compositor settle the focus for {ms} ms");
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
             }
             match press_only {
@@ -1402,29 +1345,6 @@ impl WaylandApp {
             gl.0,
             gl.1
         );
-        if self.click && !self.click_input_detached {
-            // The position is in; the overlays must not take the button that follows. An
-            // empty input region detaches them without an unmap, so the compositor hands
-            // pointer focus straight to the surface under the cursor.
-            self.click_input_detached = true;
-            self.detach_overlay_input();
-        }
-    }
-
-    /// Empty the input region of every overlay and commit.
-    fn detach_overlay_input(&mut self) {
-        let Some(compositor) = self.compositor.clone() else {
-            return;
-        };
-        let region = compositor.create_region(&self.qh, ());
-        region.add(0, 0, 0, 0);
-        for overlay in self.overlays.values() {
-            overlay.wl_surface.set_input_region(Some(&region));
-            overlay.wl_surface.commit();
-        }
-        region.destroy();
-        let _ = self.conn.flush();
-        debug_log!(self, "the overlays no longer take input");
     }
 
     fn shutdown(&mut self) {
