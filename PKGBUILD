@@ -8,7 +8,7 @@ license=('GPL-3.0-only')
 depends=('gcc-libs' 'libxkbcommon')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Psintel/hintpoint/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('8106285e2ad97396c2cf5639e327ba2f48a68d29a8c907db77c8b5b1d9a96af0 ')
+sha256sums=('8106285e2ad97396c2cf5639e327ba2f48a68d29a8c907db77c8b5b1d9a96af0')
 
 # Local checkouts have no tarball to verify; release uploads should fill the
 # checksum with `updpkgsums`.
